@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { animate, motion, AnimatePresence, useMotionValue } from "framer-motion";
 import { VitalCard } from "@/components/ui/vital-card";
 import { useSelectedPatient, useStore } from "@/stores/vitals-store";
+import { computeFeverMetrics } from "@/lib/advanced-metrics";
 
 const CX = 70, CY = 70, R = 52;
 const START = -225, SWEEP = 270;
@@ -51,6 +52,13 @@ export function TemperatureGauge() {
   const patient = useSelectedPatient();
   const status  = patient.alertState;
   const celsius = patient.vitalsBuffer.at(-1)?.temperature.celsius ?? 36.8;
+  const fever   = useMemo(() => computeFeverMetrics(patient.vitalsBuffer), [patient.vitalsBuffer]);
+
+  // Mini fever sparkline: last 20 temp readings normalized 35–40
+  const sparkline = useMemo(() => {
+    const temps = patient.vitalsBuffer.slice(-20).map(r => r.temperature.celsius);
+    return temps.map(t => Math.max(0, Math.min(1, (t - 35) / 5)));
+  }, [patient.vitalsBuffer]);
   const color   = tempColor(celsius);
   const angle   = tempToAngle(celsius);
   const dotPos  = polar(CX, CY, R, angle);
@@ -95,6 +103,7 @@ export function TemperatureGauge() {
           {/* Dot */}
           <motion.circle r={5} fill={color}
             style={{ filter: `drop-shadow(0 0 6px ${color})` }}
+            initial={{ cx: dotPos.x, cy: dotPos.y }}
             animate={{ cx: dotPos.x, cy: dotPos.y }}
             transition={{ type: "spring", stiffness: 70, damping: 18 }}
           />
@@ -103,14 +112,16 @@ export function TemperatureGauge() {
           <circle cx={CX} cy={CY} r={26} fill={color} opacity={0.06} />
 
           {/* Reading */}
-          <text ref={textRef} x={CX} y={CY - 2} textAnchor="middle" fill="white"
-            fontSize={21} fontWeight={600}
-            style={{ fontFamily: "var(--font-jetbrains,'JetBrains Mono',monospace)", fontVariantNumeric: "tabular-nums" }}>
-            {celsius.toFixed(1)}
-          </text>
-          <text x={CX} y={CY + 14} textAnchor="middle" fill="rgba(255,255,255,.3)" fontSize={10} fontFamily="monospace">
-            °C
-          </text>
+          <g className={status === "critical" ? "icu-num-blink" : ""}>
+            <text ref={textRef} x={CX} y={CY - 2} textAnchor="middle" fill="white"
+              fontSize={21} fontWeight={600}
+              style={{ fontFamily: "var(--font-jetbrains,'JetBrains Mono',monospace)", fontVariantNumeric: "tabular-nums" }}>
+              {celsius.toFixed(1)}
+            </text>
+            <text x={CX} y={CY + 14} textAnchor="middle" fill="rgba(255,255,255,.3)" fontSize={10} fontFamily="monospace">
+              °C
+            </text>
+          </g>
         </svg>
 
         <AnimatePresence mode="wait">
@@ -124,6 +135,33 @@ export function TemperatureGauge() {
           {["34°","36.1°","37.3°","38.5°","40°"].map((l, i) => (
             <span key={i} style={{ fontSize: 8, color: "rgba(255,255,255,0.2)", fontFamily: "monospace" }}>{l}</span>
           ))}
+        </div>
+
+        {/* Fever sparkline + duration */}
+        <div className="w-full px-1" style={{ borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: 6 }}>
+          <div className="flex items-center justify-between mb-1">
+            <span style={{ fontSize: 8, color: "rgba(255,255,255,0.28)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+              20 min curve
+            </span>
+            {fever.currentlyFeverish && fever.durationMin > 0 && (
+              <span style={{ fontSize: 8, color: "#F59E0B", fontFamily: "monospace" }}>
+                Fever {fever.durationMin}m · peak {fever.peakTemp}°
+              </span>
+            )}
+          </div>
+          <svg width="100%" height="22" viewBox={`0 0 ${sparkline.length * 6} 22`} preserveAspectRatio="none">
+            {/* 37.3 reference line */}
+            <line x1="0" y1={22 - ((37.3 - 35) / 5) * 22} x2={sparkline.length * 6} y2={22 - ((37.3 - 35) / 5) * 22}
+              stroke="rgba(245,158,11,0.2)" strokeWidth="0.5" strokeDasharray="2 2" />
+            <polyline
+              fill="none"
+              stroke={fever.currentlyFeverish ? "#F59E0B" : "#3B82F6"}
+              strokeWidth="1.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={sparkline.map((v, i) => `${i * 6 + 3},${22 - v * 20}`).join(" ")}
+            />
+          </svg>
         </div>
       </div>
     </VitalCard>

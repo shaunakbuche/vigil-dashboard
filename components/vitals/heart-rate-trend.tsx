@@ -8,6 +8,7 @@ import {
 import { VitalCard } from "@/components/ui/vital-card";
 import { useSelectedPatient, useStore } from "@/stores/vitals-store";
 import { AnimatedNumber } from "@/lib/animated-number";
+import { computeHRV } from "@/lib/advanced-metrics";
 
 export function HeartRateTrend() {
   const { dispatch } = useStore();
@@ -18,6 +19,8 @@ export function HeartRateTrend() {
     patient.vitalsBuffer.slice(-60).map((r, i) => ({ i, bpm: Math.round(r.pulse.bpm) })),
     [patient.vitalsBuffer]
   );
+
+  const hrv = useMemo(() => computeHRV(patient.vitalsBuffer), [patient.vitalsBuffer]);
 
   // Use the un-rounded live value for the tween so the display creeps
   // continuously between 1 Hz ticks instead of jumping whole integers.
@@ -33,7 +36,8 @@ export function HeartRateTrend() {
       <div className="flex flex-col h-full gap-1">
         {/* Reading */}
         <div className="flex items-baseline gap-2">
-          <AnimatedNumber value={curExact} className="vital-num"
+          <AnimatedNumber value={curExact}
+            className={`vital-num${status === "critical" ? " icu-num-blink" : ""}`}
             style={{ fontSize: 48, color: col }} duration={0.9} />
           <div className="flex flex-col gap-0">
             <span style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>BPM</span>
@@ -73,6 +77,34 @@ export function HeartRateTrend() {
           <span style={{ fontSize: 9, color: "rgba(255,255,255,0.18)", fontFamily: "monospace" }}>Safe: 60–100 BPM</span>
           <span style={{ fontSize: 9, color: "rgba(255,255,255,0.18)", fontFamily: "monospace" }}>30 min</span>
         </div>
+
+        {/* HRV row */}
+        {hrv.samples >= 5 && (
+          <div className="flex items-center gap-3 pt-1.5" style={{ borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+            <span style={{ fontSize: 8, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+              HRV
+            </span>
+            <div className="flex gap-3 ml-auto">
+              {[
+                { label: "SDNN", value: hrv.sdnn, norm: 50 },
+                { label: "RMSSD", value: hrv.rmssd, norm: 40 },
+              ].map(({ label, value, norm }) => {
+                const low = value < norm * 0.5;
+                const c = low ? "#F59E0B" : "#10B981";
+                return (
+                  <div key={label} className="flex items-baseline gap-1">
+                    <span style={{ fontSize: 8, color: "rgba(255,255,255,0.25)", fontFamily: "monospace" }}>{label}</span>
+                    <span style={{ fontSize: 11, color: c, fontFamily: "monospace", fontVariantNumeric: "tabular-nums" }}>
+                      {value}
+                    </span>
+                    <span style={{ fontSize: 8, color: "rgba(255,255,255,0.2)", fontFamily: "monospace" }}>ms</span>
+                    {low && <span style={{ fontSize: 8, color: "#F59E0B" }}>↓</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </VitalCard>
   );

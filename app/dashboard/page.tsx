@@ -5,10 +5,10 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Activity, Users, Bell, BarChart3, Settings, LogOut,
   WifiOff, Search, ChevronRight, ChevronLeft, X,
-  CheckCircle, AlertTriangle, AlertCircle, Clock,
+  CheckCircle, AlertTriangle, AlertCircle, Clock, TrendingUp, TrendingDown, Minus,
 } from "lucide-react";
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid,
+  LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
 import { ShaderBackground }  from "@/components/ui/shader-background";
@@ -23,8 +23,163 @@ import type { Patient, AlertState } from "@/stores/vitals-store";
 import { AnimatedNumber } from "@/lib/animated-number";
 import { bleClient } from "@/lib/ble-client";
 import { Bluetooth } from "lucide-react";
+import {
+  computeNEWS2, computeQSOFA, computeTrend,
+  computeHRV, computeDeteriorationScore,
+} from "@/lib/advanced-metrics";
 
 type NavTab = "vitals" | "patients" | "analytics" | "alerts";
+
+// ─── ICU Alarm System ─────────────────────────────────────────────────────────
+
+function ICUAlarmSystem({ onViewAlerts }: { onViewAlerts(): void }) {
+  const { state, dispatch } = useStore();
+  const criticals = state.patients.filter(p => p.alertState === "critical");
+  const warnings  = state.patients.filter(p => p.alertState === "warning");
+  const hasCrit   = criticals.length > 0;
+  const hasWarn   = warnings.length > 0 && !hasCrit;
+
+  // Track elapsed time since first critical alert per patient
+  const [elapsed, setElapsed] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!hasCrit) return;
+    const iv = setInterval(() => {
+      const now = Date.now();
+      setElapsed(prev => {
+        const next = { ...prev };
+        criticals.forEach(p => {
+          const firstAlarm = p.alertHistory.filter(a => a.type === "critical").at(0);
+          if (firstAlarm) next[p.id] = Math.floor((now - firstAlarm.timestamp) / 1000);
+        });
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [hasCrit, criticals]);
+
+  const fmtElapsed = (s: number) => {
+    if (s < 60) return `${s}s`;
+    return `${Math.floor(s / 60)}m ${s % 60}s`;
+  };
+
+  return (
+    <>
+      {/* Viewport-edge strobe border — only on critical */}
+      <AnimatePresence>
+        {hasCrit && (
+          <motion.div
+            key="icu-border"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 z-[60]"
+            style={{
+              boxShadow: "inset 0 0 0 3px rgba(239,68,68,0.85)",
+              animation: "icu-viewport-flash 0.9s ease-in-out infinite",
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Alarm banner */}
+      <AnimatePresence>
+        {(hasCrit || hasWarn) && (
+          <motion.div
+            key="alarm-banner"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            style={{ overflow: "hidden", flexShrink: 0 }}
+          >
+            <div
+              className="flex items-center gap-3 px-5 py-2"
+              style={{
+                background: hasCrit
+                  ? "rgba(239,68,68,0.14)"
+                  : "rgba(245,158,11,0.10)",
+                borderBottom: `1px solid ${hasCrit ? "rgba(239,68,68,0.35)" : "rgba(245,158,11,0.25)"}`,
+              }}
+            >
+              {/* Alarm label */}
+              <div className="flex items-center gap-2 shrink-0">
+                <Bell
+                  size={13}
+                  color={hasCrit ? "#EF4444" : "#F59E0B"}
+                  style={{ animation: hasCrit ? "icu-shake 1.1s ease-in-out infinite" : undefined }}
+                />
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontFamily: "monospace",
+                    fontWeight: 700,
+                    letterSpacing: "0.12em",
+                    color: hasCrit ? "#EF4444" : "#F59E0B",
+                    animation: hasCrit ? "icu-alarm-text 0.9s step-start infinite" : undefined,
+                  }}
+                >
+                  {hasCrit ? "⚠ CRITICAL ALARM" : "⚠ WARNING"}
+                </span>
+              </div>
+
+              <div style={{ width: 1, height: 14, background: "rgba(255,255,255,0.1)" }} />
+
+              {/* Patient chips */}
+              <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
+                {[...criticals, ...warnings].map(p => {
+                  const isCrit = p.alertState === "critical";
+                  const c = isCrit ? "#EF4444" : "#F59E0B";
+                  const sec = elapsed[p.id];
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => { dispatch({ type: "SELECT_PATIENT", patientId: p.id }); onViewAlerts(); }}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg cursor-pointer transition-all hover:brightness-125 shrink-0"
+                      style={{
+                        background: `${c}18`,
+                        border: `1px solid ${c}45`,
+                        animation: isCrit ? "icu-row-strobe 0.9s ease-in-out infinite" : undefined,
+                      }}
+                    >
+                      <span style={{ fontSize: 10, fontWeight: 700, color: c, fontFamily: "monospace" }}>
+                        {p.name.split(" ")[0]}
+                      </span>
+                      <span style={{ fontSize: 9, color: "rgba(255,255,255,0.4)", fontFamily: "monospace" }}>
+                        {p.bed}
+                      </span>
+                      {sec !== undefined && (
+                        <span style={{ fontSize: 8, color: `${c}99`, fontFamily: "monospace" }}>
+                          {fmtElapsed(sec)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Acknowledge all */}
+              {hasCrit && (
+                <button
+                  onClick={() => criticals.forEach(p => dispatch({ type: "ACKNOWLEDGE", patientId: p.id }))}
+                  className="shrink-0 px-3 py-1 rounded-lg cursor-pointer transition-all hover:brightness-125 text-[10px] font-semibold"
+                  style={{
+                    background: "rgba(239,68,68,0.15)",
+                    border: "1px solid rgba(239,68,68,0.35)",
+                    color: "#EF4444",
+                    fontFamily: "monospace",
+                    letterSpacing: "0.06em",
+                  }}
+                >
+                  ACK ALL
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
 
 // ─── Atoms ────────────────────────────────────────────────────────────────────
 
@@ -153,8 +308,8 @@ function Sidebar({
         {patients.map(p => (
           <button key={p.id}
             onClick={() => { dispatch({ type: "SELECT_PATIENT", patientId: p.id }); setActiveNav("vitals"); }}
-            className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg transition-all text-left cursor-pointer mb-1 hover:bg-white/5"
-            style={{ background: ui.selectedPatientId === p.id ? "rgba(255,255,255,.07)" : "transparent" }}>
+            className={`w-full flex items-center gap-2.5 px-2 py-2 rounded-lg transition-all text-left cursor-pointer mb-1 ${p.alertState === "critical" ? "icu-row-critical" : "hover:bg-white/5"}`}
+            style={{ background: p.alertState === "critical" ? undefined : ui.selectedPatientId === p.id ? "rgba(255,255,255,.07)" : "transparent" }}>
             <PatientAvatar initials={p.initials} state={p.alertState} size={26} />
             <AnimatePresence>
               {!collapsed && (
@@ -339,6 +494,12 @@ function PatientPanel({ patient }: { patient: Patient }) {
   const { dispatch } = useStore();
   const latest = patient.vitalsBuffer.at(-1);
 
+  const news2 = latest ? computeNEWS2(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius) : null;
+  const qsofa = latest ? computeQSOFA(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius) : null;
+  const hrv   = computeHRV(patient.vitalsBuffer);
+  const trend = computeTrend(patient.vitalsBuffer);
+  const det   = news2 ? computeDeteriorationScore(news2, hrv, trend) : null;
+
   const alertIcon = {
     normal:       <CheckCircle size={13} color="#10B981" />,
     warning:      <AlertTriangle size={13} color="#F59E0B" />,
@@ -356,7 +517,12 @@ function PatientPanel({ patient }: { patient: Patient }) {
         initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }}
         transition={{ duration: 0.22, ease: "easeOut" }}
         className="flex flex-col h-full"
-        style={{ borderLeft: "1px solid rgba(255,255,255,.05)", background: "rgba(4,4,7,.72)", backdropFilter: "blur(12px)" }}>
+        style={{
+          borderLeft: `1px solid ${patient.alertState === "critical" ? "rgba(239,68,68,0.4)" : "rgba(255,255,255,.05)"}`,
+          background: "rgba(4,4,7,.72)",
+          backdropFilter: "blur(12px)",
+          animation: patient.alertState === "critical" ? "icu-viewport-flash 0.9s ease-in-out infinite" : undefined,
+        }}>
 
         <div className="px-4 py-3 shrink-0"
           style={{ background: "rgba(16,185,129,.03)", borderBottom: "1px solid rgba(255,255,255,.04)" }}>
@@ -423,6 +589,72 @@ function PatientPanel({ patient }: { patient: Patient }) {
           </div>
         )}
 
+        {/* Advanced metrics block */}
+        {news2 && det && qsofa && (
+          <div className="px-4 py-2.5 shrink-0" style={{ borderBottom: "1px solid rgba(255,255,255,.04)" }}>
+            <div style={{ fontSize: 8, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>
+              Clinical Scores
+            </div>
+
+            {/* NEWS2 */}
+            {(() => {
+              const c = news2.level === "critical" ? "#EF4444" : news2.level === "high" ? "#F59E0B" : news2.level === "medium" ? "#FBBF24" : "#10B981";
+              return (
+                <div className="mb-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span style={{ fontSize: 10, color: "rgba(255,255,255,.55)", fontFamily: "monospace" }}>NEWS2</span>
+                    <div className="flex items-center gap-1.5">
+                      <span style={{ fontSize: 16, fontWeight: 700, color: c, fontFamily: "monospace" }}>{news2.score}</span>
+                      <span style={{ fontSize: 8, color: c, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "monospace" }}>{news2.level}</span>
+                    </div>
+                  </div>
+                  {/* Breakdown pills */}
+                  <div className="flex gap-1">
+                    {news2.breakdown.map(b => (
+                      <div key={b.vital} className="flex-1 rounded text-center py-0.5"
+                        style={{ background: b.score > 0 ? `${c}18` : "rgba(255,255,255,0.03)", border: `1px solid ${b.score > 0 ? `${c}33` : "rgba(255,255,255,0.06)"}` }}>
+                        <div style={{ fontSize: 7, color: "rgba(255,255,255,.28)", fontFamily: "monospace" }}>{b.vital.split(" ")[0]}</div>
+                        <div style={{ fontSize: 11, color: b.score > 0 ? c : "rgba(255,255,255,.4)", fontFamily: "monospace", fontWeight: 700 }}>{b.score}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Stability + qSOFA row */}
+            <div className="flex gap-2">
+              {/* Stability */}
+              {(() => {
+                const c = det.label === "Urgent" ? "#EF4444" : det.label === "Concern" ? "#F59E0B" : det.label === "Monitor" ? "#FBBF24" : "#10B981";
+                return (
+                  <div className="flex-1 rounded-lg p-2 text-center"
+                    style={{ background: `${c}0e`, border: `1px solid ${c}22` }}>
+                    <div style={{ fontSize: 7, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase", marginBottom: 2 }}>Stability</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: c, fontFamily: "monospace" }}>{det.label}</div>
+                    <div style={{ fontSize: 9, color: "rgba(255,255,255,.3)", fontFamily: "monospace" }}>{det.score}/100</div>
+                  </div>
+                );
+              })()}
+
+              {/* qSOFA */}
+              {(() => {
+                const c = qsofa.score >= 2 ? "#EF4444" : qsofa.score === 1 ? "#F59E0B" : "#10B981";
+                return (
+                  <div className="flex-1 rounded-lg p-2 text-center"
+                    style={{ background: `${c}0e`, border: `1px solid ${c}22` }}>
+                    <div style={{ fontSize: 7, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase", marginBottom: 2 }}>qSOFA</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: c, fontFamily: "monospace" }}>{qsofa.score}/3</div>
+                    <div style={{ fontSize: 8, color: qsofa.score >= 2 ? c : "rgba(255,255,255,.25)", fontFamily: "monospace" }}>
+                      {qsofa.score >= 2 ? "Sepsis screen" : "Low risk"}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto px-4 py-2.5" style={{ scrollbarWidth: "none" }}>
           <div style={{ fontSize: 8, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>
             Alert History
@@ -475,6 +707,442 @@ function PatientPanel({ patient }: { patient: Patient }) {
   );
 }
 
+// ─── Metrics Modal ────────────────────────────────────────────────────────────
+
+type MetricKey = "news2" | "stability" | "trend" | "qsofa" | "hrv";
+
+function MetricsModal({ metric, onClose }: { metric: MetricKey; onClose(): void }) {
+  const patient = useSelectedPatient();
+  const latest  = patient.vitalsBuffer.at(-1);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+
+  if (!latest) return null;
+
+  const news2  = computeNEWS2(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius);
+  const qsofa  = computeQSOFA(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius);
+  const trend  = computeTrend(patient.vitalsBuffer);
+  const hrv    = computeHRV(patient.vitalsBuffer);
+  const det    = computeDeteriorationScore(news2, hrv, trend);
+
+  const news2Color = news2.level === "critical" ? "#EF4444" : news2.level === "high" ? "#F59E0B" : news2.level === "medium" ? "#FBBF24" : "#10B981";
+  const detColor   = det.label === "Urgent" ? "#EF4444" : det.label === "Concern" ? "#F59E0B" : det.label === "Monitor" ? "#FBBF24" : "#10B981";
+  const qsofaColor = qsofa.score >= 2 ? "#EF4444" : qsofa.score === 1 ? "#F59E0B" : "#10B981";
+
+  // Last 30 IBI values for HRV chart
+  const ibiData = patient.vitalsBuffer.slice(-30).map((r, i) => ({
+    i, ibi: Math.round(60_000 / r.pulse.bpm),
+  }));
+
+  // Trend chart data
+  const trendData = patient.vitalsBuffer.slice(-20).map((r, i) => ({
+    i,
+    hr: Math.round(r.pulse.bpm),
+    rr: Math.round(r.respiratory.rate * 10) / 10,
+  }));
+
+  const titles: Record<MetricKey, string> = {
+    news2:     "NEWS2 — National Early Warning Score",
+    stability: "Deterioration Score",
+    trend:     "Vital Signs Trend",
+    qsofa:     "qSOFA — Sepsis Screen",
+    hrv:       "Heart Rate Variability",
+  };
+
+  const trendDirColor = (d: "rising" | "stable" | "falling") =>
+    d === "rising" ? "#EF4444" : d === "falling" ? "#10B981" : "rgba(255,255,255,0.4)";
+  const TrendIcon = ({ d }: { d: "rising" | "stable" | "falling" }) =>
+    d === "rising" ? <TrendingUp size={14} /> : d === "falling" ? <TrendingDown size={14} /> : <Minus size={14} />;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-6"
+      style={{ background: "rgba(0,0,0,0.6)", backdropFilter: "blur(8px)" }}
+      onClick={onClose}>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 12 }}
+        transition={{ type: "spring", stiffness: 380, damping: 30 }}
+        onClick={e => e.stopPropagation()}
+        className="w-full max-w-md glass-card overflow-hidden"
+        style={{ maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 shrink-0"
+          style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+          <div>
+            <h3 style={{ fontSize: 13, fontWeight: 600, color: "white", fontFamily: "var(--font-outfit,sans-serif)" }}>
+              {titles[metric]}
+            </h3>
+            <p style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", fontFamily: "monospace", marginTop: 2 }}>
+              {patient.name} · {patient.bed}
+            </p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg cursor-pointer transition-colors hover:bg-white/10"
+            style={{ color: "rgba(255,255,255,0.4)" }}>
+            <X size={14} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4" style={{ scrollbarWidth: "none" }}>
+
+          {metric === "news2" && (
+            <div className="flex flex-col gap-4">
+              {/* Score hero */}
+              <div className="flex items-center justify-between p-4 rounded-xl"
+                style={{ background: `${news2Color}12`, border: `1px solid ${news2Color}30` }}>
+                <div>
+                  <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em" }}>Total Score</div>
+                  <div style={{ fontSize: 42, fontWeight: 700, color: news2Color, fontFamily: "monospace", lineHeight: 1 }}>{news2.score}</div>
+                  <div style={{ fontSize: 11, color: news2Color, fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em", marginTop: 2 }}>{news2.level} risk</div>
+                </div>
+                <div className="text-right">
+                  {[
+                    { range: "0–2", label: "Low", color: "#10B981" },
+                    { range: "3–4", label: "Medium", color: "#FBBF24" },
+                    { range: "5–6", label: "High", color: "#F59E0B" },
+                    { range: "7+",  label: "Critical", color: "#EF4444" },
+                  ].map(({ range, label, color }) => (
+                    <div key={label} className="flex items-center gap-2 justify-end mb-1">
+                      <span style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace" }}>{range}</span>
+                      <span style={{ fontSize: 9, color, fontFamily: "monospace", textTransform: "uppercase" }}>{label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Breakdown */}
+              <div>
+                <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 8 }}>
+                  Breakdown
+                </div>
+                {news2.breakdown.map(b => (
+                  <div key={b.vital} className="flex items-center gap-3 py-2.5" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <span style={{ fontSize: 11, color: "rgba(255,255,255,0.6)", fontFamily: "var(--font-dm-sans,sans-serif)", flex: 1 }}>{b.vital}</span>
+                    <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", fontFamily: "monospace" }}>
+                      {b.value}<span style={{ fontSize: 9, marginLeft: 2, color: "rgba(255,255,255,0.25)" }}>{b.unit}</span>
+                    </span>
+                    <div className="flex items-center justify-center rounded-md font-bold"
+                      style={{ width: 24, height: 22, fontSize: 12, fontFamily: "monospace",
+                        background: b.score > 0 ? `${news2Color}20` : "rgba(255,255,255,0.04)",
+                        color: b.score > 0 ? news2Color : "rgba(255,255,255,0.3)",
+                        border: `1px solid ${b.score > 0 ? `${news2Color}40` : "rgba(255,255,255,0.06)"}` }}>
+                      {b.score}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-dm-sans,sans-serif)", lineHeight: 1.6 }}>
+                NEWS2 is the NHS standard for detecting patient deterioration. A score ≥5 requires urgent senior review. Score 3–4 warrants increased monitoring frequency.
+              </p>
+            </div>
+          )}
+
+          {metric === "stability" && (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between p-4 rounded-xl"
+                style={{ background: `${detColor}12`, border: `1px solid ${detColor}30` }}>
+                <div>
+                  <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em" }}>Deterioration Index</div>
+                  <div style={{ fontSize: 42, fontWeight: 700, color: detColor, fontFamily: "monospace", lineHeight: 1 }}>{det.score}</div>
+                  <div style={{ fontSize: 11, color: detColor, fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em", marginTop: 2 }}>{det.label}</div>
+                </div>
+                <div style={{ width: 60, height: 60, position: "relative" }}>
+                  <svg viewBox="0 0 60 60" style={{ transform: "rotate(-90deg)" }}>
+                    <circle cx="30" cy="30" r="24" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="5" />
+                    <circle cx="30" cy="30" r="24" fill="none" stroke={detColor} strokeWidth="5"
+                      strokeDasharray={`${det.score / 100 * 150.8} 150.8`} strokeLinecap="round"
+                      style={{ filter: `drop-shadow(0 0 4px ${detColor})` }} />
+                  </svg>
+                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <span style={{ fontSize: 11, fontFamily: "monospace", color: detColor, fontWeight: 700 }}>{det.score}%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 2 }}>
+                Contributing factors
+              </div>
+              {[
+                { label: "NEWS2 contribution",     value: Math.round((news2.score / 20) * 50), max: 50, color: news2Color },
+                { label: "HRV deficit",            value: hrv.samples >= 5 ? Math.round(Math.max(0, 1 - hrv.sdnn / 50) * 25) : 0, max: 25, color: "#8B5CF6" },
+                { label: "Rising HR trend",        value: trend.hrDirection === "rising" ? 15 : 0, max: 15, color: "#EF4444" },
+                { label: "Rising RR trend",        value: trend.rrDirection === "rising" ? 10 : 0, max: 10, color: "#F59E0B" },
+              ].map(({ label, value, max, color }) => (
+                <div key={label} className="mb-2">
+                  <div className="flex justify-between mb-1">
+                    <span style={{ fontSize: 10, color: "rgba(255,255,255,0.5)", fontFamily: "var(--font-dm-sans,sans-serif)" }}>{label}</span>
+                    <span style={{ fontSize: 10, color, fontFamily: "monospace" }}>{value}/{max}</span>
+                  </div>
+                  <div style={{ height: 3, background: "rgba(255,255,255,0.06)", borderRadius: 2 }}>
+                    <div style={{ width: `${(value / max) * 100}%`, height: "100%", background: color, borderRadius: 2, boxShadow: `0 0 6px ${color}` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {metric === "trend" && (
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { label: "Heart Rate", dir: trend.hrDirection, slope: trend.hrSlope, unit: "BPM/reading" },
+                  { label: "Resp Rate",  dir: trend.rrDirection, slope: trend.rrSlope, unit: "/min/reading" },
+                ].map(({ label, dir, slope, unit }) => {
+                  const c = trendDirColor(dir);
+                  return (
+                    <div key={label} className="p-3 rounded-xl text-center"
+                      style={{ background: `${c}0e`, border: `1px solid ${c}22` }}>
+                      <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", marginBottom: 6 }}>{label}</div>
+                      <div style={{ color: c, display: "flex", justifyContent: "center", marginBottom: 4 }}>
+                        <TrendIcon d={dir} />
+                      </div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: c, fontFamily: "monospace", textTransform: "capitalize" }}>{dir}</div>
+                      <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", marginTop: 2 }}>
+                        {slope > 0 ? "+" : ""}{slope} {unit}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>
+                Last 20 readings
+              </div>
+              <div style={{ height: 140 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={trendData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" vertical={false} />
+                    <XAxis dataKey="i" hide />
+                    <YAxis yAxisId="hr" domain={["auto","auto"]} tick={{ fill: "rgba(255,255,255,0.2)", fontSize: 8, fontFamily: "monospace" }} tickLine={false} axisLine={false} />
+                    <YAxis yAxisId="rr" orientation="right" domain={["auto","auto"]} tick={{ fill: "rgba(255,255,255,0.2)", fontSize: 8, fontFamily: "monospace" }} tickLine={false} axisLine={false} />
+                    <Tooltip
+                      contentStyle={{ background: "rgba(5,5,8,.95)", border: "1px solid rgba(255,255,255,.06)", borderRadius: 8, fontSize: 10 }}
+                      formatter={(v: number, name: string) => [v, name === "hr" ? "Heart Rate" : "Resp Rate"]}
+                      labelFormatter={() => ""}
+                    />
+                    <Line yAxisId="hr" type="monotone" dataKey="hr" stroke="#10B981" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                    <Line yAxisId="rr" type="monotone" dataKey="rr" stroke="#8B5CF6" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex gap-4 justify-center">
+                {[{ color: "#10B981", label: "Heart Rate (BPM)" }, { color: "#8B5CF6", label: "Resp Rate (/min)" }].map(({ color, label }) => (
+                  <div key={label} className="flex items-center gap-1.5">
+                    <div style={{ width: 10, height: 2, background: color, borderRadius: 1 }} />
+                    <span style={{ fontSize: 9, color: "rgba(255,255,255,0.4)", fontFamily: "monospace" }}>{label}</span>
+                  </div>
+                ))}
+              </div>
+              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-dm-sans,sans-serif)", lineHeight: 1.6 }}>
+                Trend is computed via linear regression over the last 10 readings. A sustained rising HR trend (&gt;1 BPM/reading) triggers a warning alert.
+              </p>
+            </div>
+          )}
+
+          {metric === "qsofa" && (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between p-4 rounded-xl"
+                style={{ background: `${qsofaColor}12`, border: `1px solid ${qsofaColor}30` }}>
+                <div>
+                  <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em" }}>qSOFA Score</div>
+                  <div style={{ fontSize: 42, fontWeight: 700, color: qsofaColor, fontFamily: "monospace", lineHeight: 1 }}>{qsofa.score}/3</div>
+                  <div style={{ fontSize: 11, color: qsofaColor, fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em", marginTop: 2 }}>
+                    {qsofa.score >= 2 ? "Sepsis concern" : qsofa.score === 1 ? "Elevated risk" : "Low risk"}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 8 }}>
+                  Criteria
+                </div>
+                {[
+                  { label: "Respiratory Rate ≥ 22/min", met: qsofa.rrFlag, value: `${Math.round(latest.respiratory.rate)}/min` },
+                  { label: "Heart Rate ≥ 100 BPM", met: qsofa.hrFlag, value: `${Math.round(latest.pulse.bpm)} BPM`, note: "proxy for altered mentation / perfusion" },
+                  { label: "Temperature abnormal", met: qsofa.tempFlag, value: `${latest.temperature.celsius.toFixed(1)}°C`, note: "SIRS criterion: ≥38.3° or <36°" },
+                ].map(({ label, met, value, note }) => (
+                  <div key={label} className="flex items-start gap-3 py-3" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                    <div className="flex items-center justify-center rounded-full shrink-0 mt-0.5"
+                      style={{ width: 18, height: 18, background: met ? "rgba(239,68,68,0.18)" : "rgba(255,255,255,0.05)",
+                        border: `1px solid ${met ? "rgba(239,68,68,0.4)" : "rgba(255,255,255,0.1)"}` }}>
+                      {met
+                        ? <X size={9} color="#EF4444" />
+                        : <CheckCircle size={9} color="rgba(255,255,255,0.3)" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span style={{ fontSize: 11, color: met ? "rgba(255,255,255,0.75)" : "rgba(255,255,255,0.4)", fontFamily: "var(--font-dm-sans,sans-serif)" }}>{label}</span>
+                        <span style={{ fontSize: 11, color: met ? "#EF4444" : "rgba(255,255,255,0.4)", fontFamily: "monospace" }}>{value}</span>
+                      </div>
+                      {note && <p style={{ fontSize: 9, color: "rgba(255,255,255,0.25)", fontFamily: "monospace", marginTop: 2 }}>{note}</p>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-dm-sans,sans-serif)", lineHeight: 1.6 }}>
+                qSOFA (quick SOFA) is a Sepsis-3 bedside tool. Score ≥2 indicates high risk of sepsis — initiate sepsis bundle and escalate. Note: systolic BP criterion substituted with temperature SIRS criterion (BP monitor not connected).
+              </p>
+            </div>
+          )}
+
+          {metric === "hrv" && (
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { label: "SDNN", value: hrv.sdnn, norm: 50, desc: "Overall variability" },
+                  { label: "RMSSD", value: hrv.rmssd, norm: 40, desc: "Parasympathetic tone" },
+                ].map(({ label, value, norm, desc }) => {
+                  const pct = Math.min(1, value / (norm * 1.5));
+                  const c = value < norm * 0.5 ? "#EF4444" : value < norm * 0.8 ? "#F59E0B" : "#10B981";
+                  return (
+                    <div key={label} className="p-3 rounded-xl" style={{ background: `${c}0e`, border: `1px solid ${c}22` }}>
+                      <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", marginBottom: 4 }}>{label}</div>
+                      <div className="flex items-baseline gap-1">
+                        <span style={{ fontSize: 26, fontWeight: 700, color: c, fontFamily: "monospace" }}>{value}</span>
+                        <span style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace" }}>ms</span>
+                      </div>
+                      <div style={{ height: 3, background: "rgba(255,255,255,0.06)", borderRadius: 2, margin: "6px 0 4px" }}>
+                        <div style={{ width: `${pct * 100}%`, height: "100%", background: c, borderRadius: 2 }} />
+                      </div>
+                      <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace" }}>{desc} · norm ≥{norm}ms</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 4 }}>
+                IBI (inter-beat interval) — last 30 s
+              </div>
+              <div style={{ height: 100 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={ibiData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="ibi-g" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#8B5CF6" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" vertical={false} />
+                    <XAxis dataKey="i" hide />
+                    <YAxis domain={["auto","auto"]} tick={{ fill: "rgba(255,255,255,0.2)", fontSize: 8, fontFamily: "monospace" }} tickLine={false} axisLine={false} />
+                    <Tooltip
+                      contentStyle={{ background: "rgba(5,5,8,.95)", border: "1px solid rgba(255,255,255,.06)", borderRadius: 8, fontSize: 10 }}
+                      formatter={(v: number) => [`${v} ms`, "IBI"]}
+                      labelFormatter={() => ""}
+                    />
+                    <Area type="monotone" dataKey="ibi" stroke="#8B5CF6" strokeWidth={1.5} fill="url(#ibi-g)" dot={false} isAnimationActive={false} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", fontFamily: "var(--font-dm-sans,sans-serif)", lineHeight: 1.6 }}>
+                HRV is computed from inter-beat intervals derived from BPM. Low SDNN (&lt;50ms) correlates with reduced autonomic flexibility and is an early marker of physiological stress, sepsis, and cardiac risk.
+              </p>
+            </div>
+          )}
+
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+// ─── Advanced Metrics Strip ───────────────────────────────────────────────────
+
+function AdvancedMetricsStrip() {
+  const patient = useSelectedPatient();
+  const latest  = patient.vitalsBuffer.at(-1);
+  const [active, setActive] = useState<MetricKey | null>(null);
+  if (!latest) return null;
+
+  const news2  = computeNEWS2(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius);
+  const qsofa  = computeQSOFA(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius);
+  const trend  = computeTrend(patient.vitalsBuffer);
+  const hrv    = computeHRV(patient.vitalsBuffer);
+  const det    = computeDeteriorationScore(news2, hrv, trend);
+
+  const news2Color = news2.level === "critical" ? "#EF4444" : news2.level === "high" ? "#F59E0B" : news2.level === "medium" ? "#FBBF24" : "#10B981";
+  const detColor   = det.label === "Urgent" ? "#EF4444" : det.label === "Concern" ? "#F59E0B" : det.label === "Monitor" ? "#FBBF24" : "#10B981";
+  const qsofaColor = qsofa.score >= 2 ? "#EF4444" : qsofa.score === 1 ? "#F59E0B" : "#10B981";
+  const trendColor = (d: "rising" | "stable" | "falling") =>
+    d === "rising" ? "#EF4444" : d === "falling" ? "#10B981" : "rgba(255,255,255,0.3)";
+  const trendChar  = (d: "rising" | "stable" | "falling") => d === "rising" ? "↑" : d === "falling" ? "↓" : "—";
+  const hrvColor   = hrv.sdnn < 25 ? "#EF4444" : hrv.sdnn < 40 ? "#F59E0B" : "#10B981";
+
+  const chip = (
+    key: MetricKey,
+    label: string,
+    value: string,
+    color: string,
+    alert?: boolean,
+    uniqueKey?: string,
+  ) => (
+    <button
+      key={uniqueKey ?? key}
+      onClick={() => setActive(key)}
+      className="flex items-center gap-1.5 px-2 py-1 rounded-lg cursor-pointer transition-all hover:bg-white/[0.06] group"
+      style={{ border: "1px solid transparent" }}
+      title={`Click for ${label} details`}
+    >
+      <span style={{ fontSize: 8, color: "rgba(255,255,255,0.28)", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+        {label}
+      </span>
+      <span style={{ fontSize: 10, color, fontFamily: "monospace", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+        {value}
+      </span>
+      {alert && (
+        <span className="relative flex h-1.5 w-1.5 shrink-0">
+          <span className="absolute inline-flex h-full w-full rounded-full animate-ping" style={{ background: color, opacity: 0.7 }} />
+          <span className="relative inline-flex h-1.5 w-1.5 rounded-full" style={{ background: color }} />
+        </span>
+      )}
+    </button>
+  );
+
+  return (
+    <>
+      <AnimatePresence>
+        {active && (
+          <MetricsModal key={active} metric={active} onClose={() => setActive(null)} />
+        )}
+      </AnimatePresence>
+
+      <motion.div
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+        transition={{ delay: 0.3, duration: 0.25 }}
+        className="flex items-center gap-0.5 px-2 py-1 rounded-xl shrink-0"
+        style={{ background: "rgba(255,255,255,0.018)", border: "1px solid rgba(255,255,255,0.05)" }}
+      >
+        {chip("news2",     "NEWS2",     `${news2.score}`,               news2Color,  news2.score >= 3)}
+        <div style={{ width: 1, height: 12, background: "rgba(255,255,255,0.07)", margin: "0 2px" }} />
+        {chip("stability", "Stability", det.label,                       detColor,    det.label === "Urgent" || det.label === "Concern")}
+        <div style={{ width: 1, height: 12, background: "rgba(255,255,255,0.07)", margin: "0 2px" }} />
+        {chip("trend",     "HR trend",  trendChar(trend.hrDirection),    trendColor(trend.hrDirection), trend.hrDirection === "rising", "trend-hr")}
+        {chip("trend",     "RR trend",  trendChar(trend.rrDirection),    trendColor(trend.rrDirection), trend.rrDirection === "rising", "trend-rr")}
+        <div style={{ width: 1, height: 12, background: "rgba(255,255,255,0.07)", margin: "0 2px" }} />
+        {chip("qsofa",     "qSOFA",     `${qsofa.score}/3`,             qsofaColor,  qsofa.score >= 2)}
+        <div style={{ width: 1, height: 12, background: "rgba(255,255,255,0.07)", margin: "0 2px" }} />
+        {chip("hrv",       "SDNN",      `${hrv.sdnn}ms`,                hrvColor,    hrv.sdnn < 30 && hrv.samples >= 5, "hrv-sdnn")}
+        {chip("hrv",       "RMSSD",     `${hrv.rmssd}ms`,               hrvColor,    false, "hrv-rmssd")}
+
+        <span className="ml-auto" style={{ fontSize: 8, color: "rgba(255,255,255,0.15)", fontFamily: "monospace" }}>
+          click any metric for details
+        </span>
+      </motion.div>
+    </>
+  );
+}
+
 // ─── Vitals grid ──────────────────────────────────────────────────────────────
 
 function VitalsGrid() {
@@ -513,6 +1181,7 @@ function VitalsGrid() {
           <div className="flex-1 min-w-0"><RespiratoryRate /></div>
           <div className="shrink-0" style={{ width: 190 }}><TemperatureGauge /></div>
         </div>
+        <AdvancedMetricsStrip />
       </motion.div>
     </AnimatePresence>
   );
@@ -558,23 +1227,33 @@ function PatientsView({ onSelect }: { onSelect(): void }) {
                 </div>
                 <StatusDot state={p.alertState} />
               </div>
-              {latest && (
-                <div className="flex justify-between mt-2 pt-3" style={{ borderTop: "1px solid rgba(255,255,255,.05)" }}>
-                  {[
-                    { l: "HR", v: `${Math.round(latest.pulse.bpm)}`, u: "bpm", c: "#10B981" },
-                    { l: "RR", v: `${Math.round(latest.respiratory.rate)}`, u: "/min", c: "#8B5CF6" },
-                    { l: "T°", v: `${latest.temperature.celsius.toFixed(1)}`, u: "°C", c: "#3B82F6" },
-                  ].map(({ l, v, u, c }) => (
-                    <div key={l} className="text-center">
-                      <div style={{ fontSize: 8, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase" }}>{l}</div>
-                      <div className="vital-num" style={{ fontSize: 18, color: c, lineHeight: 1.1 }}>
-                        {v}
-                        <span style={{ fontSize: 9, color: "rgba(255,255,255,.3)", marginLeft: 2 }}>{u}</span>
+              {latest && (() => {
+                const n2 = computeNEWS2(latest.pulse.bpm, latest.respiratory.rate, latest.temperature.celsius);
+                const nc = n2.level === "critical" ? "#EF4444" : n2.level === "high" ? "#F59E0B" : n2.level === "medium" ? "#FBBF24" : "#10B981";
+                return (
+                  <div className="mt-2 pt-3" style={{ borderTop: "1px solid rgba(255,255,255,.05)" }}>
+                    <div className="flex justify-between mb-2">
+                      {[
+                        { l: "HR", v: `${Math.round(latest.pulse.bpm)}`, u: "bpm", c: "#10B981" },
+                        { l: "RR", v: `${Math.round(latest.respiratory.rate)}`, u: "/min", c: "#8B5CF6" },
+                        { l: "T°", v: `${latest.temperature.celsius.toFixed(1)}`, u: "°C", c: "#3B82F6" },
+                      ].map(({ l, v, u, c }) => (
+                        <div key={l} className="text-center">
+                          <div style={{ fontSize: 8, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase" }}>{l}</div>
+                          <div className="vital-num" style={{ fontSize: 18, color: c, lineHeight: 1.1 }}>
+                            {v}
+                            <span style={{ fontSize: 9, color: "rgba(255,255,255,.3)", marginLeft: 2 }}>{u}</span>
+                          </div>
+                        </div>
+                      ))}
+                      <div className="text-center">
+                        <div style={{ fontSize: 8, color: "rgba(255,255,255,.28)", fontFamily: "monospace", textTransform: "uppercase" }}>NEWS2</div>
+                        <div className="vital-num" style={{ fontSize: 18, color: nc, lineHeight: 1.1 }}>{n2.score}</div>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
               <div className="mt-2.5 text-[10px] truncate" style={{ color: "rgba(255,255,255,.35)", fontFamily: "var(--font-dm-sans,sans-serif)" }}>
                 {p.diagnosis}
               </div>
@@ -1003,6 +1682,7 @@ function DashboardShell() {
 
         <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
           <TopBar onSearchOpen={() => setSearchOpen(true)} />
+          <ICUAlarmSystem onViewAlerts={() => setActiveNav("alerts")} />
 
           <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
             <main style={{ flex: 1, minWidth: 0, padding: 16, overflow: "hidden" }}>

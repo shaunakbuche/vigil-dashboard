@@ -3,6 +3,7 @@
 import React, {
   createContext, useContext, useReducer, useEffect, useRef,
 } from "react";
+import { computeQSOFA, computeTrend } from "@/lib/advanced-metrics";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -165,11 +166,13 @@ function updatePatient(patients: Patient[], id: string, reading: VitalReading): 
   const newLevel = computeAlert(reading);
   return patients.map((p) => {
     if (p.id !== id) return p;
-    const buf        = [...p.vitalsBuffer, reading].slice(-120);
-    const prevLevel  = p.alertState;
+    const buf       = [...p.vitalsBuffer, reading].slice(-120);
+    const prevLevel = p.alertState;
     const alertState: AlertState =
       prevLevel === "acknowledged" ? "acknowledged" : newLevel;
     let alertHistory = p.alertHistory;
+
+    // Threshold alert on first escalation
     if (newLevel !== "normal" && prevLevel === "normal") {
       alertHistory = [...alertHistory, {
         id: `${Date.now()}-${p.id}`,
@@ -180,6 +183,48 @@ function updatePatient(patients: Patient[], id: string, reading: VitalReading): 
         message: `${newLevel === "critical" ? "Critical" : "Warning"}: vitals outside normal range`,
       }];
     }
+
+    // qSOFA alert — fire when score ≥ 2 and no qSOFA alert in last 5 min
+    const qsofa = computeQSOFA(reading.pulse.bpm, reading.respiratory.rate, reading.temperature.celsius);
+    if (qsofa.score >= 2) {
+      const lastQSOFA = alertHistory.slice().reverse().find(a => a.vital === "qSOFA");
+      const tooRecent = lastQSOFA && Date.now() - lastQSOFA.timestamp < 5 * 60 * 1000;
+      if (!tooRecent) {
+        const flags = [
+          qsofa.rrFlag   && "RR ≥22",
+          qsofa.hrFlag   && "HR ≥100",
+          qsofa.tempFlag && "Temp abnormal",
+        ].filter(Boolean).join(", ");
+        alertHistory = [...alertHistory, {
+          id:        `qsofa-${Date.now()}-${p.id}`,
+          timestamp: Date.now(),
+          type:      qsofa.score >= 3 ? "critical" : "warning",
+          vital:     "qSOFA",
+          value:     qsofa.score,
+          message:   `qSOFA score ${qsofa.score}/3 — sepsis concern (${flags})`,
+        }];
+      }
+    }
+
+    // Trend alert — fire when HR rising >1 BPM/reading for 10 s, no trend alert in last 3 min
+    if (buf.length >= 10) {
+      const trend = computeTrend(buf);
+      if (trend.hrDirection === "rising" && trend.hrSlope > 1) {
+        const lastTrend = alertHistory.slice().reverse().find(a => a.vital === "Trend");
+        const tooRecent = lastTrend && Date.now() - lastTrend.timestamp < 3 * 60 * 1000;
+        if (!tooRecent) {
+          alertHistory = [...alertHistory, {
+            id:        `trend-${Date.now()}-${p.id}`,
+            timestamp: Date.now(),
+            type:      "warning",
+            vital:     "Trend",
+            value:     Math.round(reading.pulse.bpm),
+            message:   `HR rising trend detected (+${trend.hrSlope.toFixed(1)} BPM/reading)`,
+          }];
+        }
+      }
+    }
+
     return { ...p, vitalsBuffer: buf, alertState, alertHistory };
   });
 }

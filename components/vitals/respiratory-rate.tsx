@@ -26,7 +26,8 @@ export function RespiratoryRate() {
       onAcknowledge={() => dispatch({ type: "ACKNOWLEDGE", patientId: patient.id })}>
       <div className="flex flex-col h-full gap-1">
         <div className="flex items-baseline gap-2">
-          <AnimatedNumber value={curExact} className="vital-num"
+          <AnimatedNumber value={curExact}
+            className={`vital-num${status === "critical" ? " icu-num-blink" : ""}`}
             style={{ fontSize: 48, color: col }} duration={0.9} />
           <span style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>/min</span>
         </div>

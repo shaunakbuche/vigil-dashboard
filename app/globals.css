@@ -59,14 +59,72 @@ html, body {
   color: rgba(255,255,255,0.35);
 }
 
+/* ── Legacy (kept for non-critical cards) ─────────────────────────────────── */
 @keyframes alert-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
-  50% { box-shadow: 0 0 24px 6px rgba(239,68,68,0.18), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
+  0%, 100% { box-shadow: 0 0 0 2px rgba(239,68,68,0.55), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
+  50%       { box-shadow: 0 0 28px 8px rgba(239,68,68,0.28), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
 }
 
 @keyframes warning-glow {
   0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
-  50% { box-shadow: 0 0 16px 3px rgba(245,158,11,0.12), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
+  50%       { box-shadow: 0 0 16px 3px rgba(245,158,11,0.14), inset 0 0 0 1px rgba(255,255,255,0.02), 0 8px 32px rgba(0,0,0,0.4); }
+}
+
+/* ── ICU Critical animations ─────────────────────────────────────────────── */
+
+/* Fast hard border strobe on critical VitalCards */
+@keyframes icu-card-strobe {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(239,68,68,1), 0 0 32px 8px rgba(239,68,68,0.35), 0 8px 32px rgba(0,0,0,0.5); border-color: rgba(239,68,68,0.9); }
+  50%       { box-shadow: 0 0 0 1px rgba(239,68,68,0.25), 0 0 8px 2px rgba(239,68,68,0.08), 0 8px 32px rgba(0,0,0,0.4); border-color: rgba(239,68,68,0.3); }
+}
+
+/* Viewport-edge red border flash */
+@keyframes icu-viewport-flash {
+  0%, 100% { opacity: 0.9; }
+  50%       { opacity: 0.15; }
+}
+
+/* Critical vital number blink */
+@keyframes icu-blink {
+  0%, 40%  { opacity: 1; }
+  50%, 90% { opacity: 0.08; }
+  100%     { opacity: 1; }
+}
+
+/* Sidebar critical row background */
+@keyframes icu-row-strobe {
+  0%, 100% { background: rgba(239,68,68,0.18); }
+  50%       { background: rgba(239,68,68,0.04); }
+}
+
+/* Alarm banner text blink */
+@keyframes icu-alarm-text {
+  0%, 45%  { opacity: 1; }
+  50%, 95% { opacity: 0.3; }
+  100%     { opacity: 1; }
+}
+
+/* Shake for alarm bell */
+@keyframes icu-shake {
+  0%, 100% { transform: rotate(0deg); }
+  15%       { transform: rotate(12deg); }
+  30%       { transform: rotate(-10deg); }
+  45%       { transform: rotate(8deg); }
+  60%       { transform: rotate(-6deg); }
+  75%       { transform: rotate(4deg); }
+  90%       { transform: rotate(-2deg); }
+}
+
+.icu-card-critical {
+  animation: icu-card-strobe 0.9s ease-in-out infinite !important;
+}
+
+.icu-num-blink {
+  animation: icu-blink 1.0s step-start infinite;
+}
+
+.icu-row-critical {
+  animation: icu-row-strobe 0.9s ease-in-out infinite !important;
 }
 
 /* hide scrollbars throughout */

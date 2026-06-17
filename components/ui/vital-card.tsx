@@ -29,9 +29,9 @@ const topGradient: Record<AlertState, string> = {
 };
 
 const pulseAnim: Record<AlertState, string | undefined> = {
-  normal: undefined,
-  warning: "warning-glow 2.2s ease-in-out infinite",
-  critical: "alert-pulse 1.4s ease-in-out infinite",
+  normal:       undefined,
+  warning:      "warning-glow 2.2s ease-in-out infinite",
+  critical:     undefined, // handled by icu-card-critical className
   acknowledged: undefined,
 };
 
@@ -42,7 +42,7 @@ export function VitalCard({ title, status = "normal", children, className, onAck
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: "spring", stiffness: 260, damping: 20, delay: index * 0.08 }}
       whileHover={{ y: -2, transition: { duration: 0.18 } }}
-      className={cn("glass-card flex flex-col gap-2 p-4 h-full", className)}
+      className={cn("glass-card flex flex-col gap-2 p-4 h-full", status === "critical" && "icu-card-critical", className)}
       style={{
         borderColor: borderColor[status],
         animation: pulseAnim[status],
