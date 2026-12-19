@@ -6,6 +6,8 @@ Live vital-sign dashboard for the Vigil monitoring headband. A Feather nRF52840 
 
 This is the bench and demo dashboard for Vigil Systems. It is a development tool, not a medical device, and nothing here is cleared for clinical use.
 
+**Live demo:** https://vigil-dashboard-six.vercel.app (connect a board from Chrome or Edge)
+
 ## How it works
 
 ```
