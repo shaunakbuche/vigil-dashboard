@@ -1,5 +1,7 @@
 # Vigil Dashboard
 
+[![build](https://github.com/shaunakbuche/vigil-dashboard/actions/workflows/build.yml/badge.svg)](https://github.com/shaunakbuche/vigil-dashboard/actions/workflows/build.yml)
+
 Live vital-sign dashboard for the Vigil monitoring headband. A Feather nRF52840 Sense streams sensor data over Bluetooth Low Energy, and this web app shows it in real time in the browser, with no install and no backend.
 
 This is the bench and demo dashboard for Vigil Systems. It is a development tool, not a medical device, and nothing here is cleared for clinical use.
