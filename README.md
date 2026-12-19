@@ -6,6 +6,10 @@ Live vital-sign dashboard for the Vigil monitoring headband. A Feather nRF52840 
 
 This is the bench and demo dashboard for Vigil Systems. It is a development tool, not a medical device, and nothing here is cleared for clinical use.
 
+![Vigil dashboard showing pulse waveform, heart rate trend, respiratory rate and temperature for a demo patient](docs/dashboard.png)
+
+<sub>The dashboard with its built-in demo patients (simulated data). A connected Feather board appears as its own "BLE Device" entry with live readings.</sub>
+
 **Live demo:** https://vigil-dashboard-six.vercel.app (connect a board from Chrome or Edge)
 
 ## How it works
