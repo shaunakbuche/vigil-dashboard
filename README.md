@@ -40,7 +40,7 @@ Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Recharts · Web Blueto
 
 ## Status
 
-Working prototype used for bench testing and demos. Related hardware: [VIGIL_Headband_v1.0](https://github.com/shaunakbuche/vigil-headband).
+Working prototype used for bench testing and demos. Related hardware: [vigil-headband](https://github.com/shaunakbuche/vigil-headband).
 
 ## Team
 
